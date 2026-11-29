@@ -11,6 +11,7 @@ import bisect
 import weakref
 from copy import deepcopy
 from datetime import UTC, datetime
+from itertools import islice
 
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore
@@ -173,16 +174,16 @@ class MemoryRunEventStore(RunEventStore):
         after_seq=None,
         user_id: str | None | _AutoSentinel = AUTO,
     ):
-        # ``_events_by_run`` is already scoped to this run and seq-ordered, so we
-        # touch only this run's events instead of scanning the whole thread.
         run_events = self._events_by_run.get(thread_id, {}).get(run_id, [])
-        if event_types is not None:
-            run_events = [e for e in run_events if e["event_type"] in event_types]
-        if task_id is not None:
-            run_events = [e for e in run_events if (e.get("metadata") or {}).get("task_id") == task_id]
-        if after_seq is not None:
-            run_events = [e for e in run_events if e.get("seq", 0) > after_seq]
-        return deepcopy(run_events[:limit])
+        start = 0 if after_seq is None else bisect.bisect_right(run_events, after_seq, key=lambda event: event["seq"])
+        if event_types is None and task_id is None:
+            end = start + limit if limit >= 0 else max(0, len(run_events) + limit)
+            return deepcopy(run_events[start:end])
+
+        candidates = (run_events[index] for index in range(start, len(run_events)))
+        matches = (event for event in candidates if (event_types is None or event["event_type"] in event_types) and (task_id is None or (event.get("metadata") or {}).get("task_id") == task_id))
+        page = list(islice(matches, limit)) if limit >= 0 else list(matches)[:limit]
+        return deepcopy(page)
 
     async def list_messages_by_run(self, thread_id, run_id, *, limit=50, before_seq=None, after_seq=None, user_id: str | None | _AutoSentinel = AUTO):
         # Per-run, messages-only, seq-sorted: the seq window is a contiguous

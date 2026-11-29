@@ -6,6 +6,8 @@ the tail (or an entire later subtask). The filter has to run in the store (befor
 the limit) so pagination stays correct.
 """
 
+import tracemalloc
+
 import pytest
 
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
@@ -90,6 +92,29 @@ async def test_memory_after_seq_cursor():
 @pytest.mark.anyio
 async def test_memory_task_id_after_seq_paginate():
     await _check_task_id_after_seq_paginate(MemoryRunEventStore())
+
+
+@pytest.mark.anyio
+async def test_memory_filtered_page_allocates_only_for_a_small_page():
+    store = MemoryRunEventStore()
+    for index in range(4096):
+        await store.put(
+            thread_id="t1",
+            run_id="r1",
+            event_type="subagent.step",
+            category="subagent",
+            metadata={"task_id": "A" if index % 2 == 0 else "B"},
+        )
+
+    tracemalloc.start()
+    try:
+        page = await store.list_events("t1", "r1", task_id="A", event_types=["subagent.step"], after_seq=33, limit=2)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert [row["seq"] for row in page] == [35, 37]
+    assert peak < 16 * 1024
 
 
 @pytest.mark.anyio

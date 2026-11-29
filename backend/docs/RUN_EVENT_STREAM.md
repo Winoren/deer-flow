@@ -326,6 +326,11 @@ Schema. It is the authoritative field-level reference.
 | Memory audit | Filters run events to `context:memory` and compares `content_sha256`; full memory text is not duplicated into the event store. |
 | Workspace review | `GET /api/threads/{thread_id}/runs/{run_id}/workspace-changes` projects the latest `workspace_changes` payload. |
 
+The in-memory store seeks directly past `after_seq` in the run's ordered event
+list and collects at most one page of matching events. A sparse filter can
+still visit the remaining events while keeping temporary storage proportional
+to the rows returned.
+
 Token and cost summaries are not reconstructed by reading event rows.
 `RunJournal` accumulates usage while callbacks fire, and the worker writes the
 aggregates to `RunRow`.
